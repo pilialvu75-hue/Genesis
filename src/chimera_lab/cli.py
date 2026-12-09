@@ -44,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     cycle.add_argument("--steps", type=int, default=4)
     cycle.add_argument("--max-seconds", type=int, default=300)
     cycle.add_argument("--allow-download", action="store_true", help="Allow the pinned base model download")
+    cycle.add_argument("--resume-from", help="Read training.safetensors from a prior local run; --output must be new")
     return parser
 
 
@@ -71,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "run-cycle":
         from .cycle import run_cycle
         report = run_cycle(args.train_file, args.eval_file, args.output, args.steps,
-                           args.max_seconds, args.allow_download)
+                           args.max_seconds, args.allow_download, args.resume_from)
         print(json.dumps({key: report[key] for key in ("status", "completed_steps", "decision")}, indent=2))
     elif args.command == "compare":
         base = json.loads(Path(args.baseline).read_text(encoding="utf-8"))

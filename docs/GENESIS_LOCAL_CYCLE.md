@@ -31,3 +31,19 @@ operazioni; un supervisore esterno è necessario se un singolo download o calcol
 Un miglioramento senza regressioni mette il candidato **in revisione manuale**, non in produzione.
 Il set dimostrativo è piccolo e non misura intelligenza generalista. Questo è un ciclo tecnico CPU,
 non ancora un servizio pianificato, una procedura CUDA autonoma o una prova fisica sull’ASUS.
+
+## Riprendere dopo un'interruzione (Linux / Toshiba)
+
+Il ciclo scrive `training.safetensors` dopo ogni aggiornamento AdamW. Il singolo file
+salva i pesi LoRA, i momenti dell'ottimizzatore e lo stato casuale; se si interrompe
+durante la scrittura resta utilizzabile l'ultimo checkpoint completato. Non è un
+adapter distribuibile e non si deve caricare da fonti esterne.
+
+Ripeti il comando `run-cycle` con gli stessi file e lo stesso `--steps` totale,
+aggiungendo `--resume-from <cartella-precedente>` e scegliendo una **nuova**
+`--output`. Mantieni lo stesso ambiente Python e le stesse dipendenze e lo stesso numero di thread.
+Il limite di tempo vale per questa esecuzione; se necessario aumentalo entro
+il massimo già previsto. Il ciclo ricontrolla la separazione dei dataset e
+rivaluta il modello base; la prima decisione resta sempre umana. Se manca un
+checkpoint completo, il ciclo va riavviato da zero. Per questa prova non
+sincronizzare la cartella dei risultati su servizi esterni.

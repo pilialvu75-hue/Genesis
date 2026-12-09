@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from chimera_lab.cli import build_parser
-from chimera_lab.cycle import decision, run_cycle
+from chimera_lab.cycle import checkpoint_identity, checkpoint_losses, checkpoint_path, decision, run_cycle
 
 
 class CycleTests(unittest.TestCase):
@@ -12,6 +12,29 @@ class CycleTests(unittest.TestCase):
         args = build_parser().parse_args(["run-cycle", "--train-file", "tr", "--eval-file", "ev",
                                           "--output", "out"])
         self.assertFalse(args.allow_download)
+
+    def test_resume_contract_preserves_frozen_identity_and_rejects_malformed_metadata(self):
+        identity = checkpoint_identity([b"train", b"eval"], 4)
+        args = build_parser().parse_args(["run-cycle", "--train-file", "tr", "--eval-file", "ev",
+                                          "--output", "new", "--resume-from", "old"])
+        self.assertEqual(args.resume_from, "old")
+        metadata = {"identity": json.dumps(identity), "losses": "[1.2,0.9]"}
+        self.assertEqual(checkpoint_losses(metadata, identity), [1.2, 0.9])
+        for bad in ("[NaN]", "[false]", "[1,2,3,4,5]", "[]"):
+            with self.assertRaises(ValueError):
+                checkpoint_losses({**metadata, "losses": bad}, identity)
+        with self.assertRaisesRegex(ValueError, "mismatched"):
+            checkpoint_losses(metadata, checkpoint_identity([b"different", b"eval"], 4))
+
+    def test_resume_does_not_overwrite_source_or_accept_missing_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaisesRegex(ValueError, "new output"):
+                checkpoint_path(root, root)
+            with self.assertRaisesRegex(ValueError, "Missing"):
+                checkpoint_path(root, root / "new")
+            (root / "training.safetensors").write_bytes(b"checkpoint")
+            self.assertEqual(checkpoint_path(root, root / "new"), root / "training.safetensors")
 
     def test_refuses_overlap_before_loading_models(self):
         with tempfile.TemporaryDirectory() as tmp:

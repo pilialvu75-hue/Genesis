@@ -1,6 +1,8 @@
 """Genesis: run one bounded, local training/evaluation cycle without promotion."""
 from __future__ import annotations
 
+import hashlib
+from importlib.metadata import version
 import json
 import math
 import os
@@ -31,7 +33,36 @@ def decision(comparison):
     return "candidate_for_manual_review"
 
 
-def run_cycle(train_file, eval_file, output, steps=4, max_seconds=300, allow_download=False):
+def checkpoint_identity(input_bytes, steps):
+    return {"schema": "genesis.cpu-lora-adamw.v1", "base_model": BASE_ID, "revision": BASE_REV,
+            "train_sha256": hashlib.sha256(input_bytes[0]).hexdigest(),
+            "eval_sha256": hashlib.sha256(input_bytes[1]).hexdigest(), "steps": steps, "seed": 147}
+
+
+def checkpoint_losses(metadata, identity):
+    try:
+        recorded = json.loads(metadata["identity"])
+        losses = json.loads(metadata["losses"])
+        if recorded != identity or not isinstance(losses, list) or not 1 <= len(losses) <= identity["steps"]:
+            raise ValueError()
+        if any(type(loss) not in (int, float) or not math.isfinite(loss) or loss < 0 for loss in losses):
+            raise ValueError()
+        return losses
+    except (TypeError, KeyError, ValueError, OverflowError) as exc:
+        raise ValueError("Invalid checkpoint or mismatched datasets, model or step target") from exc
+
+
+def checkpoint_path(source, output):
+    if Path(source).resolve() == Path(output).resolve():
+        raise ValueError("Resume into a new output directory")
+    path = Path(source) / "training.safetensors"
+    if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 64 * 1024 * 1024:
+        raise ValueError("Missing or invalid bounded local checkpoint")
+    return path
+
+
+def run_cycle(train_file, eval_file, output, steps=4, max_seconds=300, allow_download=False,
+              resume_from=None):
     """Validate/snapshot data, train CPU LoRA, reload, evaluate and retain the baseline.
 
     Only revision-pinned, safe-tensor Qwen weights are allowed in this pilot.
@@ -47,6 +78,8 @@ def run_cycle(train_file, eval_file, output, steps=4, max_seconds=300, allow_dow
         if len(content) > limit:
             raise ValueError("The CPU pilot accepts at most 1 MiB per dataset")
         input_bytes.append(content)
+    identity = checkpoint_identity(input_bytes, steps)
+    checkpoint = checkpoint_path(resume_from, output) if resume_from is not None else None
     root = Path(output)
     root.mkdir(parents=True, exist_ok=False)
     report_path = root / "cycle.json"
@@ -83,6 +116,8 @@ def run_cycle(train_file, eval_file, output, steps=4, max_seconds=300, allow_dow
                       train_examples=len(train), eval_examples=len(eval_rows))
         mark("load_base")
         import torch
+        from safetensors import safe_open
+        from safetensors.torch import save_file
         from peft import LoraConfig, PeftModel, get_peft_model
         from transformers import AutoModelForCausalLM, AutoTokenizer
         torch.set_num_threads(min(4, os.cpu_count() or 1))
@@ -133,7 +168,8 @@ def run_cycle(train_file, eval_file, output, steps=4, max_seconds=300, allow_dow
             r=8, lora_alpha=16, target_modules=["q_proj", "v_proj"], lora_dropout=0,
             bias="none", task_type="CAUSAL_LM",
         ))
-        params = [p for p in model.parameters() if p.requires_grad]
+        trainable = [(name, p) for name, p in model.named_parameters() if p.requires_grad]
+        params = [p for _, p in trainable]
         if not params:
             raise RuntimeError("No trainable parameters")
         original = [p.detach().clone() for p in params]
@@ -141,8 +177,60 @@ def run_cycle(train_file, eval_file, output, steps=4, max_seconds=300, allow_dow
         sequence = list(range(len(encoded)))
         random.Random(147).shuffle(sequence)
         losses = []
+        checkpoint_runtime = json.dumps({name: version(name) for name in ("torch", "transformers", "peft", "safetensors")})
+        parameter_names = json.dumps([name for name, _ in trainable])
+        optimizer_fields = ("step", "exp_avg", "exp_avg_sq")
+        if checkpoint is not None:
+            with safe_open(checkpoint, framework="pt", device="cpu") as saved:
+                metadata = saved.metadata() or {}
+                losses = checkpoint_losses(metadata, identity)
+                if (metadata.get("runtime") != checkpoint_runtime
+                        or metadata.get("names") != parameter_names
+                        or metadata.get("threads") != str(torch.get_num_threads())):
+                    raise ValueError("Use the same model runtime, adapter layout and thread count as the original run")
+                expected = {"rng"}
+                for index in range(len(params)):
+                    expected.update(f"{index}.{name}" for name in ("parameter", *optimizer_fields))
+                if set(saved.keys()) != expected:
+                    raise ValueError("Checkpoint does not match the adapter and optimizer")
+                with torch.no_grad():
+                    for index, parameter in enumerate(params):
+                        for name in ("parameter", *optimizer_fields):
+                            value = saved.get_tensor(f"{index}.{name}")
+                            shape = () if name == "step" else tuple(parameter.shape)
+                            if (tuple(value.shape) != shape or value.dtype != torch.float32
+                                    or not torch.isfinite(value).all()
+                                    or (name == "step" and value.item() != len(losses))
+                                    or (name == "exp_avg_sq" and (value < 0).any())):
+                                raise ValueError("Invalid adapter or optimizer tensor")
+                            if name == "parameter":
+                                parameter.copy_(value)
+                            else:
+                                optimizer.state[parameter][name] = value.clone()
+                rng = saved.get_tensor("rng")
+                if rng.dtype != torch.uint8 or rng.shape != torch.get_rng_state().shape:
+                    raise ValueError("Invalid CPU random state")
+                torch.set_rng_state(rng)
+            report["resumed_from_step"] = len(losses)
+
+        def save_training_checkpoint():
+            # One atomic file makes weights, AdamW state and step metadata inseparable.
+            state = {"rng": torch.get_rng_state()}
+            for index, parameter in enumerate(params):
+                state[f"{index}.parameter"] = parameter.detach().contiguous()
+                for name in optimizer_fields:
+                    state[f"{index}.{name}"] = optimizer.state[parameter][name].detach().contiguous()
+            destination = root / "training.safetensors"
+            temporary = root / "training.safetensors.tmp"
+            save_file(state, temporary, metadata={"identity": json.dumps(identity), "losses": json.dumps(losses),
+                                                "runtime": checkpoint_runtime, "names": parameter_names,
+                                                "threads": str(torch.get_num_threads())})
+            with temporary.open("rb+") as stream:
+                os.fsync(stream.fileno())
+            os.replace(temporary, destination)
+
         model.train()
-        for step in range(steps):
+        for step in range(len(losses), steps):
             remaining()
             optimizer.zero_grad(set_to_none=True)
             batch = collator([encoded[sequence[step % len(sequence)]]], tokenizer.pad_token_id)
@@ -153,12 +241,17 @@ def run_cycle(train_file, eval_file, output, steps=4, max_seconds=300, allow_dow
             torch.nn.utils.clip_grad_norm_(params, 1, error_if_nonfinite=True)
             optimizer.step()
             losses.append(round(float(loss.detach()), 7))
+            save_training_checkpoint()
             report["completed_steps"] = len(losses)
             atomic_report(report_path, report)
+        # A resumed run can have finished training but not the evaluation.
+        report["completed_steps"] = len(losses)
+        if checkpoint is not None and not (root / "training.safetensors").exists():
+            save_training_checkpoint()
         changed = sum((p.detach() - before).abs().sum().item() for p, before in zip(params, original))
         if not math.isfinite(changed) or changed <= 0:
             raise RuntimeError("Adapter did not acquire finite changed weights")
-        del optimizer, loss, params, original
+        del optimizer, params, original, trainable
         adapter = root / "adapter"
         model.save_pretrained(adapter, safe_serialization=True)
         weights = adapter / "adapter_model.safetensors"

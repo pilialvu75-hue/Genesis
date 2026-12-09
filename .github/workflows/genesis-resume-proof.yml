@@ -41,6 +41,7 @@ jobs:
                             allow_patterns=["*.json", "*.txt", "*.safetensors"])
           PY
       - name: Hard-stop and resume without network
+        shell: bash
         run: |
           sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups \
             env HF_HOME="$HF_HOME" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \

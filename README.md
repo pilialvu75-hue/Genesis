@@ -40,3 +40,7 @@ Le librerie esterne accrescono le conoscenze consultabili, **non sostituiscono**
 4. Pubblicare risultati e artefatti verificabili, senza proclamare superiore un modello che non supera i test.
 
 **Stato attuale:** roadmap dei prototipi Chimera documentata; nessun modello Chimera 1 è stato ancora addestrato e validato. **Gary Baldi è un nome riservato al traguardo**, non il nome della prima Chimera. Genesis è previsto dopo i primi collaudi, non come prerequisito.
+
+## Genesis: ciclo locale automatico
+
+[Avvio, risultati e limiti del primo ciclo](docs/GENESIS_LOCAL_CYCLE.md).

@@ -17,7 +17,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 22
     env:
-      HF_HOME: ${{ runner.temp }}/genesis-hf
       HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"
       HF_HUB_DISABLE_TELEMETRY: "1"
     steps:
@@ -32,6 +31,8 @@ jobs:
           python -m pip install -e .
           python -m pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
           python -m pip install transformers==4.57.1 peft==0.17.1 accelerate==1.11.0 safetensors==0.6.2
+      - name: Select a disposable model cache
+        run: echo "HF_HOME=$RUNNER_TEMP/genesis-hf" >> "$GITHUB_ENV"
       - name: Prepare official base cache
         run: |
           python - <<'PY'

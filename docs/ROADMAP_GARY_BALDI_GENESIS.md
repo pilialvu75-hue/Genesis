@@ -1,5 +1,7 @@
 # Roadmap Genesis — da Chimera sperimentale a Gary Baldi
 
+**Aggiornamento del 9 dicembre 2026:** il motore Genesis ha la priorità. Non è più necessario validare Chimera 1 prima di costruire il primo ciclo automatico di addestramento e valutazione. I paragrafi storici sotto descrivono il piano precedente; per l’ordine operativo attuale vedi [Genesis: ciclo locale](GENESIS_LOCAL_CYCLE.md).
+
 ## Decisione del 10 novembre 2026
 
 **Prima si costruiscono e collaudano Chimera 1, Chimera 2, Chimera 3… come modelli sperimentali; solo dopo si implementa Genesis sulla base di ciò che funziona davvero.** Non creare l'app Genesis come prerequisito delle Chimere.

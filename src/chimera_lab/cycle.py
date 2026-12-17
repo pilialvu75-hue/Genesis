@@ -62,7 +62,7 @@ def checkpoint_path(source, output):
 
 
 def run_cycle(train_file, eval_file, output, steps=4, max_seconds=300, allow_download=False,
-              resume_from=None):
+              resume_from=None, cpu_threads=None):
     """Validate/snapshot data, train CPU LoRA, reload, evaluate and retain the baseline.
 
     Only revision-pinned, safe-tensor Qwen weights are allowed in this pilot.
@@ -70,6 +70,10 @@ def run_cycle(train_file, eval_file, output, steps=4, max_seconds=300, allow_dow
     """
     if not 1 <= steps <= 64 or not 1 <= max_seconds <= 1800:
         raise ValueError("Require 1–64 steps and 1–1800 seconds")
+    if cpu_threads is None:
+        cpu_threads = min(4, os.cpu_count() or 1)
+    if type(cpu_threads) is not int or not 1 <= cpu_threads <= min(4, os.cpu_count() or 1):
+        raise ValueError("CPU threads must be between 1 and the available CPU limit (max 4)")
     input_bytes = []
     limit = 1024 * 1024
     for path in (train_file, eval_file):
@@ -89,7 +93,7 @@ def run_cycle(train_file, eval_file, output, steps=4, max_seconds=300, allow_dow
         "schema": "genesis.local-cycle.v1", "status": "in_progress", "stage": stage,
         "base_model": BASE_ID, "revision": BASE_REV, "requested_steps": steps,
         "seed": 147, "allow_download": allow_download, "compute": "local_cpu",
-        "max_seconds": max_seconds, "promotion": "never_automatic",
+        "max_seconds": max_seconds, "cpu_threads": cpu_threads, "promotion": "never_automatic",
     }
     atomic_report(report_path, report)
 
@@ -120,7 +124,7 @@ def run_cycle(train_file, eval_file, output, steps=4, max_seconds=300, allow_dow
         from safetensors.torch import save_file
         from peft import LoraConfig, PeftModel, get_peft_model
         from transformers import AutoModelForCausalLM, AutoTokenizer
-        torch.set_num_threads(min(4, os.cpu_count() or 1))
+        torch.set_num_threads(cpu_threads)
         torch.manual_seed(147)
         opts = dict(revision=BASE_REV, local_files_only=not allow_download, trust_remote_code=False)
         tokenizer = AutoTokenizer.from_pretrained(BASE_ID, **opts)

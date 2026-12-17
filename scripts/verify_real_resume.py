@@ -16,7 +16,7 @@ from unittest.mock import patch
 from chimera_lab import cycle
 
 
-def do_run(kind: str, root: Path) -> None:
+def do_run(kind: str, root: Path, threads: int | None = None) -> None:
     output = root / kind
     assert os.environ.get("HF_HUB_OFFLINE") == "1"
     assert os.environ.get("TRANSFORMERS_OFFLINE") == "1"
@@ -31,10 +31,10 @@ def do_run(kind: str, root: Path) -> None:
                 os._exit(79)
 
         with patch.object(cycle.os, "replace", stop_after_checkpoint):
-            cycle.run_cycle(train, evaluate, output, steps=2, max_seconds=360)
+            cycle.run_cycle(train, evaluate, output, steps=2, max_seconds=360, cpu_threads=threads)
     else:
         cycle.run_cycle(train, evaluate, output, steps=2, max_seconds=360,
-                        resume_from=root / "interrupted" if kind == "resumed" else None)
+                        resume_from=root / "interrupted" if kind == "resumed" else None, cpu_threads=threads)
 
 
 def same_tensors(left: Path, right: Path) -> int:
@@ -44,9 +44,11 @@ def same_tensors(left: Path, right: Path) -> int:
     with (safe_open(left, framework="pt", device="cpu") as a,
           safe_open(right, framework="pt", device="cpu") as b):
         keys = set(a.keys())
-        assert keys and keys == set(b.keys()), (left.name, "tensor keys")
+        if not keys or keys != set(b.keys()):
+            raise AssertionError((left.name, "tensor keys"))
         for key in sorted(keys):
-            assert torch.equal(a.get_tensor(key), b.get_tensor(key)), (left.name, key)
+            if not torch.equal(a.get_tensor(key), b.get_tensor(key)):
+                raise AssertionError((left.name, key))
         return len(keys)
 
 

@@ -47,3 +47,31 @@ il massimo già previsto. Il ciclo ricontrolla la separazione dei dataset e
 rivaluta il modello base; la prima decisione resta sempre umana. Se manca un
 checkpoint completo, il ciclo va riavviato da zero. Per questa prova non
 sincronizzare la cartella dei risultati su servizi esterni.
+
+## Confrontare una modifica al motore (Linux)
+
+Con la cache della base già pronta e almeno quattro CPU logiche disponibili:
+
+```text
+python scripts/benchmark_genesis_cpu.py --pairs 3
+```
+
+La prova cambia un solo parametro: 4 thread (controllo) contro 2 (prova).
+Il modello fissato, i dati dimostrativi, il seed e i 2 passi LoRA restano uguali.
+Dopo un avvio di riscaldamento per impostazione, i confronti alternano l'ordine
+in processi separati. Il JSON riporta il tempo totale, il picco RSS del processo
+e gli hash delle risposte senza pubblicare testi o pesi. I file temporanei
+vengono eliminati. Il modello non viene scaricato durante la prova.
+
+La ripresa è un controllo separato, eseguito per entrambe le impostazioni.
+Dopo il primo checkpoint il processo termina senza chiusura ordinata. La
+ripresa deve produrre esattamente gli stessi tensori e le stesse risposte
+del rispettivo ciclo ininterrotto. Non cambiare numero di thread nel mezzo
+di una ripresa; se si è usato `--cpu-threads`, riportare la stessa opzione.
+
+Si tiene il controllo se cambiano le risposte, se anche una coppia non
+migliora, se il guadagno mediano di tempo è inferiore al 5%, o se in
+qualsiasi coppia la RAM di picco cresce oltre il 5%. Un risultato migliore
+resta da riesaminare a mano: il benchmark non cambia predefiniti e non
+promuove né pubblica modelli. I numeri valgono per la macchina e il piccolo
+carico di prova, non misurano la qualità generale e non qualificano CUDA.

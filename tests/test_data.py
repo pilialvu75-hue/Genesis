@@ -24,6 +24,24 @@ class DataTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "prompts overlap"):
             assert_no_overlap([{"id": "a", "prompt": "Hi"}], [{"id": "b", "prompt": "hi "}])
 
+    def test_holdout_rejects_canonical_unicode_and_whitespace_variants(self):
+        for original, variant in [
+            ("Calcola 2 + 3", "calcola\t2  +\n3"),
+            ("Café au lait", "CAFE\u0301\u00a0AU LAIT"),
+            ("Donne le résultat", "Donne\r\nle résultat"),
+        ]:
+            with self.subTest(original=original):
+                with self.assertRaisesRegex(ValueError, "prompts overlap"):
+                    assert_no_overlap([{"id":"train","prompt":original}],
+                                      [{"id":"eval","prompt":variant}])
+
+    def test_holdout_keeps_distinct_content_and_original_inputs(self):
+        train = [{"id":"train","prompt":" Calcola 2 + 3 "}]
+        evaluation = [{"id":"eval","prompt":"Calcola 2 - 3"}]
+        assert_no_overlap(train, evaluation)
+        self.assertEqual(train[0]["prompt"], " Calcola 2 + 3 ")
+        self.assertEqual(evaluation[0]["prompt"], "Calcola 2 - 3")
+
     def test_eval_string_alias(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "eval.jsonl"

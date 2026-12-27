@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import unicodedata
 from pathlib import Path
 
 
@@ -60,7 +61,18 @@ def assert_no_overlap(train: list[dict], evaluation: list[dict]) -> None:
     duplicate_ids = train_ids & eval_ids
     if duplicate_ids:
         raise ValueError(f"training/evaluation IDs overlap: {sorted(duplicate_ids)}")
-    train_prompts = {sample["prompt"].strip().casefold() for sample in train}
-    eval_prompts = {sample["prompt"].strip().casefold() for sample in evaluation}
+    train_prompts = {_holdout_prompt_key(sample["prompt"]) for sample in train}
+    eval_prompts = {_holdout_prompt_key(sample["prompt"]) for sample in evaluation}
     if train_prompts & eval_prompts:
         raise ValueError("training/evaluation prompts overlap")
+
+def _holdout_prompt_key(prompt: str) -> str:
+    """Conservative leakage key only; never modify the real model input.
+
+    Treat canonical Unicode equivalents and different whitespace layout as
+    overlapping evidence. This may conservatively reject indentation-sensitive
+    prompts; use genuinely different holdout examples rather than counting a
+    formatting variant as independent evaluation. No semantic equivalence claim.
+    """
+    normalized = unicodedata.normalize("NFC", " ".join(prompt.split()))
+    return unicodedata.normalize("NFC", normalized.casefold())

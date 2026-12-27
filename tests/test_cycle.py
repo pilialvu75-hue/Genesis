@@ -48,6 +48,23 @@ class CycleTests(unittest.TestCase):
             self.assertEqual((data["status"], data["stage"]), ("failed", "validate"))
             self.assertFalse((root / "run" / "adapter").exists())
 
+    def test_refuses_formatted_holdout_leak_before_model_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            train = [{"id":f"train-{i}", "prompt":prompt, "response":"fixture"}
+                     for i,prompt in enumerate(["Calcola 2 + 3","a","b","c"])]
+            evaluation = [{"id":f"eval-{i}", "prompt":prompt, "expected":"fixture"}
+                          for i,prompt in enumerate(["calcola\t2  +\n3","d","e","f"])]
+            for name,rows in [("tr",train),("ev",evaluation)]:
+                (root/name).write_text("".join(json.dumps(row)+"\n" for row in rows),encoding="utf-8")
+            with self.assertRaisesRegex(ValueError,"prompts overlap"):
+                run_cycle(root/"tr",root/"ev",root/"run")
+            data=json.loads((root/"run"/"cycle.json").read_text())
+            self.assertEqual((data["status"],data["stage"]),("failed","validate"))
+            self.assertFalse((root/"run"/"adapter").exists())
+            self.assertEqual((root/"run"/"train.jsonl").read_bytes(),(root/"tr").read_bytes())
+            self.assertEqual((root/"run"/"eval.jsonl").read_bytes(),(root/"ev").read_bytes())
+
     def test_bad_budget_cannot_create_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

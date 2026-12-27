@@ -1,0 +1,51 @@
+name: Genesis real CPU resume proof
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/genesis-resume-proof.yml"
+      - "scripts/verify_real_resume.py"
+      - "src/chimera_lab/cycle.py"
+permissions:
+  contents: read
+concurrency:
+  group: genesis-resume-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  real-cpu-resume:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    env:
+      HF_HUB_DISABLE_IMPLICIT_TOKEN: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install pinned CPU runtime
+        run: |
+          python -m pip install -e .
+          python -m pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install transformers==4.57.1 peft==0.17.1 accelerate==1.11.0 safetensors==0.6.2
+      - name: Select a disposable model cache
+        run: echo "HF_HOME=$RUNNER_TEMP/genesis-hf" >> "$GITHUB_ENV"
+      - name: Prepare official base cache
+        run: |
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+          from chimera_lab.cycle import BASE_ID, BASE_REV
+          snapshot_download(BASE_ID, revision=BASE_REV, token=False,
+                            allow_patterns=["*.json", "*.txt", "*.safetensors"])
+          PY
+      - name: Hard-stop and resume without network
+        shell: bash
+        run: |
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --clear-groups \
+            env HF_HOME="$HF_HOME" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+            HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1 \
+            "$(command -v python)" scripts/verify_real_resume.py | tee "$RUNNER_TEMP/genesis-resume-results.txt"
+          tail -n 1 "$RUNNER_TEMP/genesis-resume-results.txt" >> "$GITHUB_STEP_SUMMARY"
